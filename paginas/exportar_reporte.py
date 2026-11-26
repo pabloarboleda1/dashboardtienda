@@ -14,11 +14,11 @@ from datetime import date
 import streamlit as st
 
 from common import (
-    inyectar_estilos, encabezado, render_kpi, formato_pesos, sidebar_brand, selector_tema,
+    inyectar_estilos, encabezado, render_kpi, formato_pesos, sidebar_brand, selector_tema, hoy_local,
     ACENTO_INGRESOS, ACENTO_UNIDADES,
 )
 from db import obtener_sesion, solicitar_conexion_si_falta
-from models import Venta
+from models import Venta, Producto, Compra, TasaRetribucion
 from export_utils import generar_excel_reporte
 
 sidebar_brand("Exportar Reporte")
@@ -39,7 +39,7 @@ MESES_ES = {
 st.markdown('<div class="section-title">Elige el periodo</div>', unsafe_allow_html=True)
 modo = st.radio("¿Cómo quieres filtrar?", ["Un mes", "Rango de fechas"], horizontal=True)
 
-hoy = date.today()
+hoy = hoy_local()
 if modo == "Un mes":
     c1, c2 = st.columns(2)
     anio = c1.number_input("Año", min_value=2020, max_value=2100, value=hoy.year, step=1)
@@ -56,11 +56,13 @@ if fecha_inicio > fecha_fin:
     st.error("La fecha 'Desde' no puede ser posterior a 'Hasta'.")
     st.stop()
 
-ventas_periodo = sesion.query(Venta).filter(Venta.fecha >= fecha_inicio, Venta.fecha <= fecha_fin).all()
+ventas_periodo = sesion.query(Venta).filter(
+    Venta.fecha >= fecha_inicio, Venta.fecha <= fecha_fin, Venta.anulada_en.is_(None)
+).all()
 
 st.write("")
 col1, col2, col3 = st.columns(3)
-render_kpi(col1, "Ventas en el periodo", str(len(ventas_periodo)), ACENTO_INGRESOS)
+render_kpi(col1, "Productos vendidos (líneas)", str(len(ventas_periodo)), ACENTO_INGRESOS)
 render_kpi(col2, "Ingresos del periodo", formato_pesos(sum(v.valor_venta or 0 for v in ventas_periodo)), ACENTO_INGRESOS)
 render_kpi(col3, "Retribución al Fondo", formato_pesos(sum(v.retribucion_fondo or 0 for v in ventas_periodo)), ACENTO_UNIDADES)
 
@@ -68,11 +70,13 @@ st.write("")
 if len(ventas_periodo) == 0:
     st.warning("No hay ventas registradas en ese periodo. El Excel se genera igual (con el catálogo completo), pero la hoja de Consignaciones saldrá vacía.")
 
-if st.button("Generar Excel", use_container_width=True):
+if st.button("Generar Excel", width="stretch"):
     with st.spinner("Generando el archivo..."):
-        from models import Producto
-        productos_activos = sesion.query(Producto).filter(Producto.activo == 1).all()
-        excel_bytes = generar_excel_reporte(ventas_periodo, productos_activos)
+        vendidos = {v.producto_id for v in ventas_periodo}
+        productos = [p for p in sesion.query(Producto).all() if p.activo == 1 or p.id in vendidos]
+        compras = sesion.query(Compra).filter(Compra.fecha >= fecha_inicio, Compra.fecha <= fecha_fin).all()
+        tasas = sesion.query(TasaRetribucion).all()
+        excel_bytes = generar_excel_reporte(ventas_periodo, productos, compras, tasas)
     st.session_state["export_excel"] = excel_bytes
     st.session_state["export_excel_nombre"] = f"Reporte_Ventas_{fecha_inicio.strftime('%Y%m%d')}_{fecha_fin.strftime('%Y%m%d')}.xlsx"
 
@@ -81,7 +85,7 @@ if "export_excel" in st.session_state:
         "Descargar Excel", data=st.session_state["export_excel"],
         file_name=st.session_state["export_excel_nombre"],
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        use_container_width=True,
+        width="stretch",
     )
 
 sesion.close()

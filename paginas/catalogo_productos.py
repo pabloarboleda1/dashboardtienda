@@ -78,14 +78,14 @@ with st.expander("Subir un archivo mensual y traer sus productos automáticament
             })
             st.dataframe(
                 tabla_preview.style.format({"Costo": formato_pesos, "Precio": formato_pesos}),
-                use_container_width=True, hide_index=True,
+                width="stretch", hide_index=True,
             )
 
             actualizar_existentes = st.checkbox(
                 "Actualizar costo, precio y stock de los productos que ya existen (en vez de dejarlos como están)",
                 value=False,
             )
-            if st.button("Confirmar importación", use_container_width=True):
+            if st.button("Confirmar importación", width="stretch"):
                 creados, actualizados = 0, 0
                 for f in filas:
                     clave = (f["nombre"], f["talla"], f["compra_origen"])
@@ -107,7 +107,7 @@ with st.expander("Subir un archivo mensual y traer sus productos automáticament
                         sesion.add(nuevo)
                         creados += 1
                 sesion.commit()
-                st.success(f"Importación lista: {creados} producto(s) nuevo(s), {actualizados} actualizado(s).")
+                st.toast(f"Importación lista: {creados} producto(s) nuevo(s), {actualizados} actualizado(s).")
                 st.rerun()
 
 # --------------------------------------------------------------
@@ -129,7 +129,7 @@ with st.form("form_nuevo_producto", clear_on_submit=True):
     stock_inicial = c7.number_input("Stock inicial (unidades)", min_value=0, step=1)
     imagen_subida = c8.file_uploader("Foto del producto (opcional)", type=["png", "jpg", "jpeg"])
 
-    guardar = st.form_submit_button("Agregar producto", use_container_width=True)
+    guardar = st.form_submit_button("Agregar producto", width="stretch")
 
     if guardar:
         if not nombre.strip() or not talla.strip():
@@ -154,7 +154,7 @@ with st.form("form_nuevo_producto", clear_on_submit=True):
                 )
                 sesion.add(nuevo)
                 sesion.commit()
-                st.success(f"'{nuevo.nombre_completo}' agregado al catálogo.")
+                st.toast(f"'{nuevo.nombre_completo}' agregado al catálogo.")
                 st.rerun()
 
 # --------------------------------------------------------------
@@ -197,7 +197,7 @@ else:
 
     if seleccion != "—":
         producto_id = opciones[seleccion]
-        producto = sesion.query(Producto).get(producto_id)
+        producto = sesion.get(Producto, producto_id)
         with st.form("form_editar_producto"):
             if producto.imagen_base64 and producto.imagen_base64 != "DEMASIADO_GRANDE":
                 st.image(producto.imagen_base64, width=120)
@@ -212,8 +212,8 @@ else:
             nueva_imagen = st.file_uploader("Reemplazar foto (opcional)", type=["png", "jpg", "jpeg"], key="editar_imagen")
 
             col_g, col_d = st.columns(2)
-            actualizar = col_g.form_submit_button("Guardar cambios", use_container_width=True)
-            descontinuar = col_d.form_submit_button("Descontinuar producto", use_container_width=True)
+            actualizar = col_g.form_submit_button("Guardar cambios", width="stretch")
+            descontinuar = col_d.form_submit_button("Descontinuar producto", width="stretch")
 
             if actualizar:
                 producto.costo_unitario = nuevo_costo
@@ -227,12 +227,12 @@ else:
                     else:
                         producto.imagen_base64 = codificada
                 sesion.commit()
-                st.success("Producto actualizado.")
+                st.toast("Producto actualizado.")
                 st.rerun()
             if descontinuar:
                 producto.activo = 0
                 sesion.commit()
-                st.success(f"'{producto.nombre_completo}' se marcó como descontinuado (sigue en el historial de ventas).")
+                st.toast(f"'{producto.nombre_completo}' se marcó como descontinuado (sigue en el historial de ventas).")
                 st.rerun()
 
 sesion.close()
