@@ -1,17 +1,16 @@
 """
-Genera el Excel de reporte (mismo formato de siempre: Consignaciones,
-Inventario, Retribución FONDO) a partir de los datos reales de la base
-de datos, para un rango de fechas cualquiera.
+Genera el Excel mensual (Consignaciones, Inventario, Retribución FONDO) desde la base de
+datos, con la misma disposición de columnas que lee la página 'Análisis de Excel'.
 """
 
 import io
 
 from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.comments import Comment
 
-XL_COLOR_HEADER = "2F4F8F"
-XL_COLOR_SUBTOTAL = "D9E1F2"
-XL_FUENTE = "Arial"
+from estilos_excel import hs, ss, ds
+from reportes import texto_seguro
+from ventas import es_del_fondo
 
 CANAL_A_INVENTARIO = {
     "Física (Consignación)": "fisica",
@@ -23,149 +22,131 @@ CANAL_A_MEDIO_PAGO = {
     "Online (En línea)": "EN LINEA",
     "Deducción Nómina": "NÓMINA",
 }
+FORMATO_PESOS = "$#,##0"
 
 
-def _borde(cell):
-    thin = Side(style="thin", color="BFBFBF")
-    cell.border = Border(left=thin, right=thin, top=thin, bottom=thin)
+def nombre_excel(producto):
+    """'Camiseta Azul M F'. Sin ' - ', que en Consignaciones separa un producto de otro."""
+    if producto is None:
+        return "(producto eliminado)"
+    nombre = producto.nombre.replace(" - ", " ").strip()
+    if nombre.upper().endswith(" F"):
+        nombre = nombre[:-2].strip()
+    if producto.talla and producto.talla != "Única":
+        nombre += f" {producto.talla}"
+    return nombre + (" F" if es_del_fondo(producto) else "")
 
 
-def _hs(cell, color=XL_COLOR_HEADER):
-    cell.font = Font(name=XL_FUENTE, bold=True, color="FFFFFF", size=10)
-    cell.fill = PatternFill("solid", start_color=color, end_color=color)
-    cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    _borde(cell)
+def _fila(hoja, numero, valores, pesos=()):
+    """valores: {columna: valor}."""
+    for columna, valor in valores.items():
+        celda = hoja.cell(row=numero, column=columna, value=texto_seguro(valor) if isinstance(valor, str) else valor)
+        ds(celda)
+        if columna in pesos:
+            celda.number_format = FORMATO_PESOS
 
 
-def _ss(cell):
-    cell.font = Font(name=XL_FUENTE, bold=True, size=10)
-    cell.fill = PatternFill("solid", start_color=XL_COLOR_SUBTOTAL, end_color=XL_COLOR_SUBTOTAL)
-    cell.alignment = Alignment(horizontal="center", vertical="center")
-    _borde(cell)
+def _titulos(hoja, numero, titulos, anchos):
+    for j, (titulo, ancho) in enumerate(zip(titulos, anchos), start=1):
+        celda = hoja.cell(row=numero, column=j, value=titulo)
+        hs(celda)
+        hoja.column_dimensions[celda.column_letter].width = ancho
 
 
-def _ds(cell, bg=None):
-    cell.font = Font(name=XL_FUENTE, size=10)
-    if bg:
-        cell.fill = PatternFill("solid", start_color=bg, end_color=bg)
-    cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    _borde(cell)
-
-
-def generar_excel_reporte(ventas, productos_activos):
-    """ventas: lista de objetos Venta (con .producto ya cargado). productos_activos: lista de Producto."""
-    ventas_por_producto = {}
+def _totales(ventas):
+    cantidades = {"fisica": 0, "online": 0, "nomina": 0}
     for v in ventas:
-        ventas_por_producto.setdefault(v.producto_id, []).append(v)
+        clave = CANAL_A_INVENTARIO.get(v.canal)
+        if clave:
+            cantidades[clave] += v.cantidad
+    return (cantidades, sum(v.valor_venta or 0 for v in ventas), sum(v.costo_total or 0 for v in ventas))
+
+
+def generar_excel_reporte(ventas, productos, compras=(), tasas=()):
+    """ventas: Venta vigentes del periodo (con .producto). productos: Producto a listar."""
+    por_producto, pedidos = {}, {}
+    for v in ventas:
+        por_producto.setdefault(v.producto_id, []).append(v)
+        pedidos.setdefault(("p", v.pedido_id) if v.pedido_id else ("v", v.id), []).append(v)
+    compras_por_producto = {}
+    for c in compras:
+        compras_por_producto[c.producto_id] = compras_por_producto.get(c.producto_id, 0) + c.costo_total
+    productos = sorted(productos, key=lambda p: (p.compra_origen or "", p.nombre, p.talla))
 
     wb = Workbook()
 
-    # ---------------- Hoja Consignaciones ----------------
+    # ---------------- Consignaciones: una fila por compra ----------------
+    # El análisis lee las columnas F, G, I, J, N, O y P, con encabezados en la fila 2.
     ws1 = wb.active
     ws1.title = "Consignaciones"
-    encabezados1 = ["RETRIBUCIÓN", "MEDIO DE PAGO", "CLIENTE", "IDENTIFICACIÓN",
-                     "VALOR MERCANCIA", "CONSIGNACIÓN", "FECHA DE PAGO", "DESCRIPCION"]
-    for j, h in enumerate(encabezados1, start=1):
-        _hs(ws1.cell(row=1, column=j, value=h))
-    fila = 2
-    for v in sorted(ventas, key=lambda x: x.fecha):
-        p = v.producto
-        retribucion_txt = "FONDO" if (p and (p.compra_origen or "").upper() == "FONDO DE EMPLEADOS") else "UCN"
-        valores = [
-            retribucion_txt, CANAL_A_MEDIO_PAGO.get(v.canal, v.canal or ""),
-            v.cliente_nombre or "", v.cliente_documento or "",
-            v.valor_venta or 0, v.valor_venta or 0, v.fecha,
-            p.nombre_completo if p else "(producto eliminado)",
-        ]
-        for j, val in enumerate(valores, start=1):
-            celda = ws1.cell(row=fila, column=j, value=val)
-            if j in (5, 6):
-                celda.number_format = "$#,##0"
-            _ds(celda)
-        fila += 1
-    if not ventas:
-        ws1.cell(row=2, column=1, value="Sin ventas registradas en este periodo")
-    for col_l, w in zip("ABCDEFGH", [14, 16, 22, 16, 16, 16, 14, 32]):
-        ws1.column_dimensions[col_l].width = w
+    ws1.cell(row=1, column=1, value="CONSIGNACIONES")
+    _titulos(ws1, 2, ["N°", "VENTA", "CLIENTE", "IDENTIFICACIÓN", "CANAL", "RETRIBUCIÓN", "MEDIO DE PAGO (CANAL)",
+                      "FORMA DE PAGO", "VALOR MERCANCIA", "ENVIO", "UNIDADES", "COMPROBANTE", "OBSERVACIÓN",
+                      "CONSIGNACIÓN", "FECHA DE PAGO", "DESCRIPCION"],
+             [6, 10, 22, 16, 22, 14, 18, 24, 16, 10, 10, 14, 16, 16, 14, 50])
+    for i, lineas in enumerate(sorted(pedidos.values(), key=lambda l: (l[0].fecha, l[0].id)), start=1):
+        v = lineas[0]
+        origenes = {"FONDO" if x.producto and es_del_fondo(x.producto) else "UCN" for x in lineas}
+        total = sum(x.valor_venta or 0 for x in lineas)
+        descripcion = " - ".join(n for x in lineas for n in [nombre_excel(x.producto)] * x.cantidad)
+        _fila(ws1, i + 2, {
+            1: i, 2: v.pedido_id or "", 3: v.cliente_nombre or "", 4: v.cliente_documento or "", 5: v.canal or "",
+            6: " - ".join(sorted(origenes, reverse=True)), 7: CANAL_A_MEDIO_PAGO.get(v.canal, v.canal or ""),
+            8: v.medio_pago or "", 9: total, 10: 0, 11: sum(x.cantidad for x in lineas),
+            12: "SÍ" if v.pedido is not None and v.pedido.comprobante is not None else "NO", 13: "",
+            14: total, 15: v.fecha, 16: descripcion,
+        }, pesos=(9, 10, 14))
+        ws1.cell(row=i + 2, column=15).number_format = "dd/mm/yyyy"
 
-    # ---------------- Hoja Inventario ----------------
+    # ---------------- Inventario ----------------
     ws2 = wb.create_sheet("Inventario")
-    encabezados2 = ["Producto", "Compra Origen", "Costo Unitario", "Precio Venta Unitario",
-                     "Cantidad Vendida Física", "Cantidad Vendida Online", "Cant Deducción Nómina",
-                     "Total Vendido", "Ingresos Totales", "Inventario Final (actual)", "Utilidad Bruta (del periodo)"]
-    for j, h in enumerate(encabezados2, start=1):
-        _hs(ws2.cell(row=1, column=j, value=h))
-    fila = 2
-    for p in sorted(productos_activos, key=lambda x: (x.compra_origen or "", x.nombre, x.talla)):
-        ventas_p = ventas_por_producto.get(p.id, [])
-        cant = {"fisica": 0, "online": 0, "nomina": 0}
-        ingresos, costo_periodo = 0.0, 0.0
-        for v in ventas_p:
-            clave = CANAL_A_INVENTARIO.get(v.canal)
-            if clave:
-                cant[clave] += v.cantidad
-            ingresos += v.valor_venta or 0
-            costo_periodo += v.costo_total or 0
-        total_vendido = sum(cant.values())
-        nombre_export = p.nombre_completo + (" F" if (p.compra_origen or "").upper() == "FONDO DE EMPLEADOS" else "")
+    _titulos(ws2, 1, ["Producto", "Compra Origen", "Costo Unitario", "Costo Total Compra", "Precio Venta Unitario",
+                      "Cantidad Vendida Física", "Cantidad Vendida Online", "Cant Deducción Nómina",
+                      "Total Vendido", "Ingresos Totales", "Inventario Final", "Utilidad Bruta"],
+             [34, 22, 14, 16, 16, 14, 14, 14, 12, 16, 14, 16])
+    ws2["K1"].comment = Comment("Stock actual al momento de exportar, no al cierre del periodo.", "Tienda")
+    for fila, p in enumerate(productos, start=2):
+        cant, ingresos, costo = _totales(por_producto.get(p.id, []))
+        _fila(ws2, fila, {
+            1: nombre_excel(p), 2: p.compra_origen or "", 3: p.costo_unitario or 0,
+            4: compras_por_producto.get(p.id, 0), 5: p.precio_venta_unitario or 0,
+            6: cant["fisica"], 7: cant["online"], 8: cant["nomina"], 9: sum(cant.values()),
+            10: ingresos, 11: p.stock_actual or 0, 12: ingresos - costo,
+        }, pesos=(3, 4, 5, 10, 12))
 
-        valores = [
-            nombre_export, p.compra_origen or "", p.costo_unitario or 0, p.precio_venta_unitario or 0,
-            cant["fisica"], cant["online"], cant["nomina"], total_vendido, ingresos,
-            p.stock_actual or 0, ingresos - costo_periodo,
-        ]
-        for j, val in enumerate(valores, start=1):
-            celda = ws2.cell(row=fila, column=j, value=val)
-            if j in (3, 4, 9, 11):
-                celda.number_format = "$#,##0"
-            _ds(celda)
-        fila += 1
-    for col_l, w in zip("ABCDEFGHIJK", [30, 20, 14, 16, 12, 12, 12, 12, 16, 18, 20]):
-        ws2.column_dimensions[col_l].width = w
-
-    fila += 1
-    nota = ws2.cell(row=fila, column=1, value=(
-        "Nota: 'Inventario Final' muestra el stock ACTUAL (al momento de exportar), no el que había "
-        "exactamente al cierre de este periodo — eso requiere el historial de Compras, que aún no está "
-        "implementado. 'Utilidad Bruta' sí es exacta: usa el costo real de cada venta del periodo."
-    ))
-    nota.font = Font(name=XL_FUENTE, italic=True, size=9, color="7F7F7F")
-    nota.alignment = Alignment(wrap_text=True)
-    ws2.merge_cells(f"A{fila}:K{fila}")
-    ws2.row_dimensions[fila].height = 30
-
-    # ---------------- Hoja Retribución FONDO ----------------
+    # ---------------- Retribución FONDO ----------------
+    # Columna B = producto, D = origen, E..P = cifras. La tabla de tasas va en R:S.
     ws3 = wb.create_sheet("Retribución FONDO")
-    encabezados3 = ["Producto", "Categoría", "Unidades Vendidas", "Retribución"]
-    for j, h in enumerate(encabezados3, start=1):
-        _hs(ws3.cell(row=1, column=j, value=h))
-    fila = 2
+    _titulos(ws3, 1, ["N°", "Producto", "Categoría", "Compra Origen", "Inventario Inicial", "Costo Unitario",
+                      "Costo Total Compra", "Precio Venta Unitario", "Vendida Física", "Vendida Online",
+                      "Deducción Nómina", "Total Vendido", "Ingresos Totales", "Inventario Final",
+                      "Utilidad Bruta", "Retribución"],
+             [6, 34, 24, 22, 12, 14, 16, 16, 12, 12, 12, 12, 16, 14, 16, 16])
+    del_fondo = [p for p in productos if es_del_fondo(p)]
     total_retribucion = 0.0
-    for p in productos_activos:
-        ventas_p = [v for v in ventas_por_producto.get(p.id, []) if v.retribucion_fondo]
-        if not ventas_p:
-            continue
-        unidades = sum(v.cantidad for v in ventas_p)
-        retribucion = sum(v.retribucion_fondo for v in ventas_p)
-        valores = [p.nombre_completo, p.categoria or "", unidades, retribucion]
-        for j, val in enumerate(valores, start=1):
-            celda = ws3.cell(row=fila, column=j, value=val)
-            if j == 4:
-                celda.number_format = "$#,##0"
-            _ds(celda)
+    for i, p in enumerate(del_fondo, start=1):
+        vendidas = por_producto.get(p.id, [])
+        cant, ingresos, costo = _totales(vendidas)
+        retribucion = sum(v.retribucion_fondo or 0 for v in vendidas)
         total_retribucion += retribucion
-        fila += 1
+        _fila(ws3, i + 1, {
+            1: i, 2: nombre_excel(p), 3: p.categoria or "", 4: p.compra_origen or "", 5: "",
+            6: p.costo_unitario or 0, 7: compras_por_producto.get(p.id, 0), 8: p.precio_venta_unitario or 0,
+            9: cant["fisica"], 10: cant["online"], 11: cant["nomina"], 12: sum(cant.values()),
+            13: ingresos, 14: p.stock_actual or 0, 15: ingresos - costo, 16: retribucion,
+        }, pesos=(6, 7, 8, 13, 15, 16))
+    fila_total = len(del_fondo) + 3
+    for columna, valor in ((14, "TOTAL A RETRIBUIR"), (16, total_retribucion)):
+        celda = ws3.cell(row=fila_total, column=columna, value=valor)
+        ss(celda)
+        celda.number_format = FORMATO_PESOS
 
-    if fila == 2:
-        ws3.cell(row=2, column=1, value="No hay productos del Fondo con ventas en este periodo")
-    else:
-        ws3.merge_cells(f"A{fila}:C{fila}")
-        _ss(ws3.cell(row=fila, column=1, value="TOTAL A RETRIBUIR"))
-        c_total = ws3.cell(row=fila, column=4, value=total_retribucion)
-        _ss(c_total)
-        c_total.number_format = "$#,##0"
-    for col_l, w in zip("ABCD", [32, 22, 16, 16]):
-        ws3.column_dimensions[col_l].width = w
+    for columna, titulo, ancho in ((18, "Articulo", 26), (19, "Total retribución por unidad", 28)):
+        celda = ws3.cell(row=1, column=columna, value=titulo)
+        hs(celda)
+        ws3.column_dimensions[celda.column_letter].width = ancho
+    for fila, t in enumerate(tasas, start=2):
+        _fila(ws3, fila, {18: t.categoria, 19: t.tasa_por_unidad or 0}, pesos=(19,))
 
     salida = io.BytesIO()
     wb.save(salida)

@@ -1,17 +1,29 @@
 """Estilos y utilidades compartidas por las páginas del Gestor de Inventario."""
 
 import base64
+from datetime import datetime
+from html import escape
+from zoneinfo import ZoneInfo
 
 import streamlit as st
+
+ZONA_HORARIA = ZoneInfo("America/Bogota")
+
+
+def hoy_local():
+    """Fecha de hoy en Colombia (el servidor en la nube suele estar en UTC)."""
+    return datetime.now(ZONA_HORARIA).date()
 
 TEMAS = {
     "Claro": {
         "bg_app": "#F7F9FC", "bg_sidebar": "#FFFFFF", "bg_card": "#FFFFFF",
-        "texto": "#0F172A", "texto_muted": "#64748B", "borde": "#E7EBF3",
+        "texto": "#0F172A", "texto_muted": "#5B6B82", "borde": "#E1E7F0",
+        "plotly_template": "plotly_white",
     },
     "Oscuro": {
         "bg_app": "#0B1220", "bg_sidebar": "#111A2C", "bg_card": "#161F33",
-        "texto": "#F1F5F9", "texto_muted": "#93A2BD", "borde": "#243252",
+        "texto": "#F1F5F9", "texto_muted": "#9AA8C0", "borde": "#243252",
+        "plotly_template": "plotly_dark",
     },
 }
 ACENTO_INGRESOS = "#2F6FED"
@@ -36,7 +48,7 @@ def selector_tema(ubicacion=None):
     )
 
 
-def inyectar_estilos():
+def inyectar_estilos(ancho=1100):
     tema = obtener_tema()
     st.markdown(
         f"""
@@ -51,7 +63,7 @@ def inyectar_estilos():
 
         [data-testid="stAppViewContainer"] {{ background-color: {tema['bg_app']}; }}
         [data-testid="stSidebar"] {{ background-color: {tema['bg_sidebar']}; border-right: 1px solid {tema['borde']}; }}
-        .block-container {{ padding-top: 1.6rem; padding-bottom: 3rem; max-width: 1100px; }}
+        .block-container {{ padding-top: 1.6rem; padding-bottom: 3rem; max-width: {ancho}px; }}
         h1, h2, h3, p, span, label, .stMarkdown {{ color: {tema['texto']}; }}
 
         [data-testid="stSidebarNav"] {{ padding-top: 0.5rem; }}
@@ -73,6 +85,7 @@ def inyectar_estilos():
 
         .section-title {{ font-size: 1.08rem; font-weight: 700; color: {tema['texto']}; margin: 1.6rem 0 0.9rem 0; }}
         .section-title:first-of-type {{ margin-top: 0.2rem; }}
+        .section-caption {{ font-size: 0.82rem; color: {tema['texto_muted']}; margin: -0.5rem 0 0.8rem 0; }}
         [data-testid="stDataFrame"] {{ border: 1px solid {tema['borde']}; border-radius: 10px; }}
 
         /* Tarjeta de producto (catálogo) */
@@ -102,6 +115,14 @@ def inyectar_estilos():
 
         div[data-testid="stForm"] {{ border: 1px solid {tema['borde']}; border-radius: 14px; padding: 1.2rem; background: {tema['bg_card']}; }}
         .stButton button, .stFormSubmitButton button {{ border-radius: 8px; font-weight: 600; }}
+        /* Botones legibles en ambos temas */
+        .stButton button:not([kind="primary"]), .stDownloadButton button, .stFormSubmitButton button,
+        [data-testid="stFileUploader"] button {{ background: {tema['bg_card']}; border: 1px solid {tema['borde']}; color: {tema['texto']}; }}
+        .stButton button p, .stDownloadButton button p, .stFormSubmitButton button p,
+        [data-testid="stFileUploader"] button * {{ color: inherit; }}
+        .stButton button:not([kind="primary"]):hover:not(:disabled) {{ border-color: {ACENTO_INGRESOS}; color: {ACENTO_INGRESOS}; }}
+        .stButton button:disabled {{ opacity: 0.45; }}
+        .stButton button[kind="primary"] {{ background: {ACENTO_INGRESOS}; border-color: {ACENTO_INGRESOS}; color: #FFFFFF; }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -167,9 +188,18 @@ def render_producto_card(col, producto):
         )
         st.markdown(
             f"""<div class="prod-card">{img_html}
-            <div class="prod-nombre">{producto.nombre_completo}</div>
+            <div class="prod-nombre">{escape(producto.nombre_completo)}</div>
             <div class="prod-precio">{formato_pesos(producto.precio_venta_unitario)}</div>
             {badge_stock(producto.stock_actual)}
             </div>""",
             unsafe_allow_html=True,
         )
+
+
+def grafico(figura, tema, clave):
+    """Aplica el mismo estilo a todos los gráficos y los muestra."""
+    figura.update_layout(
+        template=tema["plotly_template"], paper_bgcolor=tema["bg_card"], plot_bgcolor=tema["bg_card"],
+        font=dict(family="Inter, sans-serif", color=tema["texto"]),
+    )
+    st.plotly_chart(figura, width="stretch", theme=None, key=clave)

@@ -1,57 +1,21 @@
 """
 Utilidades para leer la hoja "Inventario" de un Excel mensual y separar
 cada producto en (nombre base, talla, es del Fondo) para poblar el
-catálogo de la base de datos. Independiente de paginas/reporte_ventas.py
-para no arriesgar esa lógica ya probada.
+catálogo de la base de datos.
 """
 
 import re
-import unicodedata
 
 import pandas as pd
 
+from excel_mensual import textos
+from excel_mensual.textos import ALIAS_ENCABEZADOS_INVENTARIO, construir_lookup, obtener_columna
+
 PATRON_TALLA = re.compile(r"\s+(XXXL|XXL|XL|XS|S|M|L)$", flags=re.IGNORECASE)
-
-ALIAS_ENCABEZADOS_INVENTARIO = {
-    "cantidadvendidafsica": "cantidadvendidafisica",
-    "cantdeduccinnmina": "cantdeduccionnomina",
-}
-
-
-def normalizar_texto(texto):
-    texto = str(texto).strip().lower()
-    texto = "".join(c for c in unicodedata.normalize("NFD", texto) if unicodedata.category(c) != "Mn")
-    texto = re.sub(r"[^a-z0-9]", "", texto)
-    return texto
-
-
-def construir_lookup(columnas, alias_dict):
-    lookup = {}
-    for col in columnas:
-        norm = normalizar_texto(col)
-        norm = alias_dict.get(norm, norm)
-        lookup[norm] = col
-    return lookup
-
-
-def obtener_columna(lookup, *candidatos):
-    for c in candidatos:
-        if c in lookup:
-            return lookup[c]
-    return None
 
 
 def categoria_retribucion(nombre_producto):
-    n = str(nombre_producto).upper()
-    if "CAMISETA" in n:
-        return "CAMISETAS"
-    if "CHAQUETAC" in n or "CHAQUETA" in n:
-        return "CHAQUETAS CORTAVIENTOS"
-    if "CHOMPA" in n:
-        return "CHAQUETAS ABULLONADAS"
-    if "GORRA" in n:
-        return "GORRAS"
-    return "OTRA"
+    return textos.categoria_retribucion(nombre_producto) or "OTRA"
 
 
 def parsear_producto_inventario(nombre_crudo):
@@ -71,30 +35,7 @@ def parsear_producto_inventario(nombre_crudo):
 
 
 def limpiar_valor_numerico(valor):
-    if pd.isna(valor):
-        return 0.0
-    if isinstance(valor, (int, float)):
-        return float(valor)
-    texto = re.sub(r"[^\d,.\-]", "", str(valor))
-    if texto == "":
-        return 0.0
-    tiene_coma, tiene_punto = "," in texto, "." in texto
-    if tiene_coma and tiene_punto:
-        if texto.rfind(",") > texto.rfind("."):
-            texto = texto.replace(".", "").replace(",", ".")
-        else:
-            texto = texto.replace(",", "")
-    elif tiene_coma:
-        partes = texto.split(",")
-        texto = texto.replace(",", "") if len(partes) > 1 and len(partes[-1]) == 3 else texto.replace(",", ".")
-    elif tiene_punto:
-        partes = texto.split(".")
-        if len(partes) > 1 and len(partes[-1]) == 3:
-            texto = texto.replace(".", "")
-    try:
-        return float(texto)
-    except ValueError:
-        return 0.0
+    return textos.limpiar_valor_numerico(valor) or 0.0
 
 
 def leer_catalogo_desde_inventario(archivo):
